@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Drowsiness Prototype</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #111;
+    color: #fff;
+    font-family: -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    min-height: 100vh;
+  }
+  .screen {
+    width: 100%;
+    max-width: 480px;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .screen.active { display: flex; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  h2 { margin-bottom: 8px; font-size: 20px; }
+  p.instructions {
+    color: #ddd;
+    font-size: 17px;
+    line-height: 1.6;
+    margin: 16px 0;
+    background: #1c1c1c;
+    padding: 16px;
+    border-radius: 10px;
+  }
+  video, canvas {
+    width: 100%;
+    max-width: 480px;
+    border-radius: 8px;
+  }
+  #videoWrap {
+    position: relative;
+    width: 100%;
+    max-width: 480px;
+    margin: 12px 0;
+    display: none;
+  }
+  #videoWrap.visible { display: block; }
+  canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+  .timer {
+    font-size: 44px;
+    font-weight: bold;
+    margin: 8px 0;
+  }
+  .progressBarWrap {
+    width: 100%;
+    height: 12px;
+    background: #333;
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+  .progressBarFill {
+    height: 100%;
+    background: #2ecc71;
+    width: 0%;
+    transition: width 0.1s linear;
+  }
+  .liveHint {
+    color: #999;
+    font-size: 14px;
+    margin-top: 4px;
+  }
+  button {
+    background: #2ecc71;
+    color: #111;
+    border: none;
+    padding: 16px 36px;
+    font-size: 18px;
+    font-weight: bold;
+    border-radius: 10px;
+    margin-top: 16px;
+    width: 100%;
+  }
+  button:disabled { background: #444; color: #888; }
+  #stats {
+    margin-top: 16px;
+    font-size: 16px;
+    line-height: 1.6;
+    width: 100%;
+    max-width: 480px;
+    text-align: left;
+  }
+  #stats span { font-weight: bold; }
+  #alertBox {
+    margin-top: 16px;
+    padding: 16px;
+    border-radius: 8px;
+    font-size: 24px;
+    font-weight: bold;
+    text-align: center;
+    width: 100%;
+    max-width: 480px;
+    background: #222;
+    transition: background 0.2s;
+  }
+  #alertBox.active { background: #c0392b; }
+  #status { color: #888; font-size: 13px; margin-top: 16px; text-align: center; }
+  .badge {
+    display: inline-block;
+    background: #2ecc71;
+    color: #111;
+    font-size: 13px;
+    font-weight: bold;
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 12px;
+  }
+</style>
+</head>
+<body>
+
+<!-- SCREEN 1: Instructions before eye calibration -->
+<div id="screenPlaceEyes" class="screen active">
+  <span class="badge">Step 1 of 4</span>
+  <h1>Where to Put Your Phone</h1>
+  <p class="instructions">Hold your phone the way you'll be looking at it — like checking a screen normally. Make sure your face is clearly visible and well-lit. When you're ready, tap Start and just look at the camera normally for a few seconds.</p>
+  <button id="placeEyesNextBtn">Start Eye Calibration</button>
+</div>
+
+<!-- SCREEN 2: Eye calibration (active tracking) -->
+<div id="screenEyes" class="screen">
+  <span class="badge">Step 2 of 4</span>
+  <h2>Calibrating Your Eyes</h2>
+  <p class="instructions">Keep looking at the camera normally. Don't force your eyes wide open — just look naturally.</p>
+  <div id="videoWrapEyes" class="videoWrapHolder"></div>
+  <div class="progressBarWrap"><div class="progressBarFill" id="eyesProgressFill"></div></div>
+  <div class="timer"><span id="eyesTimer">0.0</span>s</div>
+  <div class="liveHint">Live EAR reading: <span id="liveEar">--</span></div>
+  <button id="eyesNextBtn" disabled>Next</button>
+</div>
+
+<!-- SCREEN 3: Instructions before head calibration -->
+<div id="screenPlaceHead" class="screen">
+  <span class="badge">Step 3 of 4</span>
+  <h1>Now Mount Your Phone</h1>
+  <p class="instructions">Place your phone exactly where it'll sit while you drive — on your dash or mount. Then sit like you normally would and look straight ahead at the road, not at the phone. This teaches the app what "eyes on the road" looks like for your specific setup.</p>
+  <button id="placeHeadNextBtn">Start Head Calibration</button>
+</div>
+
+<!-- SCREEN 4: Head pose calibration (active tracking) -->
+<div id="screenHead" class="screen">
+  <span class="badge">Step 4 of 4</span>
+  <h2>Calibrating Head Position</h2>
+  <p class="instructions">Keep looking straight ahead like you're watching the road.</p>
+  <div id="videoWrapHead" class="videoWrapHolder"></div>
+  <div class="progressBarWrap"><div class="progressBarFill" id="headProgressFill"></div></div>
+  <div class="timer"><span id="headTimer">0.0</span>s</div>
+  <div class="liveHint">Live yaw: <span id="liveYaw">--</span>&deg; | Live pitch: <span id="livePitch">--</span>&deg;</div>
+  <button id="headNextBtn" disabled>Start Monitoring</button>
+</div>
+
+<!-- SCREEN 5: Active tracking -->
+<div id="screenTracking" class="screen">
+  <div id="alertBox">Monitoring...</div>
+  <div id="videoWrapTracking" class="videoWrapHolder"></div>
+  <div id="stats">
+    Left EAR: <span id="leftEar">--</span><br>
+    Right EAR: <span id="rightEar">--</span><br>
+    Eyes closed for: <span id="closedTime">0.0</span>s<br>
+    Head yaw: <span id="yaw">--</span>&deg; (baseline <span id="yawBase">--</span>&deg;)<br>
+    Head pitch: <span id="pitch">--</span>&deg; (baseline <span id="pitchBase">--</span>&deg;)<br>
+    Yaw turned for: <span id="yawTime">0.0</span>s | Pitch turned for: <span id="pitchTime">0.0</span>s
+  </div>
+</div>
+
+<div id="status">Loading model...</div>
+
+<audio id="alarmSound" loop>
+  <source src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=" type="audio/wav">
+</audio>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<script>
+// ---- Landmark indices for eyes (MediaPipe FaceMesh 468-point model) ----
+const LEFT_EYE = { top: 159, bottom: 145, left: 33, right: 133 };
+const RIGHT_EYE = { top: 386, bottom: 374, left: 362, right: 263 };
+
+const NOSE_TIP = 1;
+const LEFT_FACE = 234;
+const RIGHT_FACE = 454;
+const FOREHEAD = 10;
+const CHIN = 152;
+
+const EYE_CLOSED_THRESHOLD = 3.0;
+const PITCH_TURNED_THRESHOLD = 3.0;
+const YAW_TURNED_THRESHOLD = 4.0;
+const EAR_CLOSED_RATIO = 0.7;
+const YAW_DEVIATION_THRESHOLD_DEG = 30;
+const PITCH_DEVIATION_THRESHOLD_DEG = 15;
+
+const EYE_CALIBRATION_SECONDS = 4;
+const HEAD_CALIBRATION_SECONDS = 4;
+
+let baselineEAR = null;
+let eyeCalibrationSamples = [];
+let eyeCalibrationStartTime = null;
+let eyeCalibrationDone = false;
+
+let baselineYaw = null;
+let baselinePitch = null;
+let headCalibrationSamples = [];
+let headCalibrationStartTime = null;
+let headCalibrationDone = false;
+
+// App state machine
+let appState = 'placeEyes'; // placeEyes -> eyes -> placeHead -> head -> tracking
+
+let eyesClosedStart = null;
+let pitchTurnedStart = null;
+let yawTurnedStart = null;
+let alarmPlaying = false;
+
+// Build the actual video/canvas element once, then move it into whichever screen needs it
+const videoEl = document.createElement('video');
+videoEl.id = 'video';
+videoEl.setAttribute('playsinline', '');
+videoEl.setAttribute('autoplay', '');
+videoEl.muted = true;
+const canvasEl = document.createElement('canvas');
+canvasEl.id = 'canvas';
+const videoWrap = document.createElement('div');
+videoWrap.id = 'videoWrap';
+videoWrap.appendChild(videoEl);
+videoWrap.appendChild(canvasEl);
+const ctx = canvasEl.getContext('2d');
+
+const screenPlaceEyes = document.getElementById('screenPlaceEyes');
+const screenEyes = document.getElementById('screenEyes');
+const screenPlaceHead = document.getElementById('screenPlaceHead');
+const screenHead = document.getElementById('screenHead');
+const screenTracking = document.getElementById('screenTracking');
+
+const placeEyesNextBtn = document.getElementById('placeEyesNextBtn');
+const placeHeadNextBtn = document.getElementById('placeHeadNextBtn');
+
+const eyesProgressFill = document.getElementById('eyesProgressFill');
+const eyesTimer = document.getElementById('eyesTimer');
+const eyesNextBtn = document.getElementById('eyesNextBtn');
+const liveEar = document.getElementById('liveEar');
+
+const headProgressFill = document.getElementById('headProgressFill');
+const headTimer = document.getElementById('headTimer');
+const headNextBtn = document.getElementById('headNextBtn');
+const liveYaw = document.getElementById('liveYaw');
+const livePitch = document.getElementById('livePitch');
+
+const leftEarEl = document.getElementById('leftEar');
+const rightEarEl = document.getElementById('rightEar');
+const closedTimeEl = document.getElementById('closedTime');
+const yawEl = document.getElementById('yaw');
+const pitchEl = document.getElementById('pitch');
+const yawBaseEl = document.getElementById('yawBase');
+const pitchBaseEl = document.getElementById('pitchBase');
+const yawTimeEl = document.getElementById('yawTime');
+const pitchTimeEl = document.getElementById('pitchTime');
+const alertBox = document.getElementById('alertBox');
+const statusEl = document.getElementById('status');
+const alarmSound = document.getElementById('alarmSound');
+
+function showScreen(name) {
+  screenPlaceEyes.classList.toggle('active', name === 'placeEyes');
+  screenEyes.classList.toggle('active', name === 'eyes');
+  screenPlaceHead.classList.toggle('active', name === 'placeHead');
+  screenHead.classList.toggle('active', name === 'head');
+  screenTracking.classList.toggle('active', name === 'tracking');
+
+  // Move the live video/canvas element into whichever screen currently needs it
+  if (name === 'eyes') {
+    document.getElementById('videoWrapEyes').appendChild(videoWrap);
+  } else if (name === 'head') {
+    document.getElementById('videoWrapHead').appendChild(videoWrap);
+  } else if (name === 'tracking') {
+    document.getElementById('videoWrapTracking').appendChild(videoWrap);
+  }
+}
+
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function calcEAR(landmarks, eye) {
+  const top = landmarks[eye.top];
+  const bottom = landmarks[eye.bottom];
+  const left = landmarks[eye.left];
+  const right = landmarks[eye.right];
+  const vertical = dist(top, bottom);
+  const horizontal = dist(left, right);
+  if (horizontal === 0) return 0;
+  return vertical / horizontal;
+}
+
+function calcHeadPose(landmarks) {
+  const nose = landmarks[NOSE_TIP];
+  const leftFace = landmarks[LEFT_FACE];
+  const rightFace = landmarks[RIGHT_FACE];
+  const forehead = landmarks[FOREHEAD];
+  const chin = landmarks[CHIN];
+
+  const faceWidth = dist(leftFace, rightFace);
+  const midX = (leftFace.x + rightFace.x) / 2;
+  const yawRatio = (nose.x - midX) / (faceWidth || 1);
+  const yawDeg = yawRatio * 90;
+
+  const faceHeight = dist(forehead, chin);
+  const midY = (forehead.y + chin.y) / 2;
+  const pitchRatio = (nose.y - midY) / (faceHeight || 1);
+  const pitchDeg = pitchRatio * 90;
+
+  return { yaw: yawDeg, pitch: pitchDeg };
+}
+
+function setAlarm(on) {
+  if (on && !alarmPlaying) {
+    alarmPlaying = true;
+    alertBox.classList.add('active');
+    alertBox.textContent = 'EYES ON THE ROAD!';
+    alarmSound.play().catch(() => {});
+  } else if (!on && alarmPlaying) {
+    alarmPlaying = false;
+    alertBox.classList.remove('active');
+    alertBox.textContent = 'Monitoring...';
+    alarmSound.pause();
+    alarmSound.currentTime = 0;
+  }
+}
+
+placeEyesNextBtn.addEventListener('click', () => {
+  appState = 'eyes';
+  showScreen('eyes');
+});
+
+eyesNextBtn.addEventListener('click', () => {
+  appState = 'placeHead';
+  showScreen('placeHead');
+});
+
+placeHeadNextBtn.addEventListener('click', () => {
+  appState = 'head';
+  showScreen('head');
+});
+
+headNextBtn.addEventListener('click', () => {
+  appState = 'tracking';
+  showScreen('tracking');
+});
+
+function onResults(results) {
+  canvasEl.width = videoEl.videoWidth;
+  canvasEl.height = videoEl.videoHeight;
+  ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+
+  if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+    if (appState !== 'placeEyes' && appState !== 'placeHead') {
+      statusEl.textContent = 'No face detected — reposition camera';
+    }
+    return;
+  }
+
+  const landmarks = results.multiFaceLandmarks[0];
+  const leftEAR = calcEAR(landmarks, LEFT_EYE);
+  const rightEAR = calcEAR(landmarks, RIGHT_EYE);
+  const avgEAR = (leftEAR + rightEAR) / 2;
+  const { yaw, pitch } = calcHeadPose(landmarks);
+
+  const now = performance.now();
+
+  // Instruction-only screens: just show status, no counting yet
+  if (appState === 'placeEyes' || appState === 'placeHead') {
+    statusEl.textContent = 'Face detected. Tap the button when ready.';
+    return;
+  }
+
+  // --- Eye calibration ---
+  if (appState === 'eyes') {
+    if (eyeCalibrationStartTime === null) eyeCalibrationStartTime = now;
+    eyeCalibrationSamples.push(avgEAR);
+    liveEar.textContent = avgEAR.toFixed(3);
+    const elapsed = (now - eyeCalibrationStartTime) / 1000;
+    const pct = Math.min(elapsed / EYE_CALIBRATION_SECONDS, 1);
+    eyesTimer.textContent = elapsed.toFixed(1);
+    eyesProgressFill.style.width = (pct * 100).toFixed(0) + '%';
+    statusEl.textContent = 'Calibrating eyes...';
+
+    if (elapsed >= EYE_CALIBRATION_SECONDS && !eyeCalibrationDone) {
+      eyeCalibrationDone = true;
+      baselineEAR = eyeCalibrationSamples.reduce((a, b) => a + b, 0) / eyeCalibrationSamples.length;
+      eyesNextBtn.disabled = false;
+      statusEl.textContent = `Done. Baseline EAR: ${baselineEAR.toFixed(3)}. Tap Next.`;
+    }
+    return;
+  }
+
+  // --- Head pose calibration ---
+  if (appState === 'head') {
+    if (headCalibrationStartTime === null) headCalibrationStartTime = now;
+    headCalibrationSamples.push({ yaw, pitch });
+    liveYaw.textContent = yaw.toFixed(1);
+    livePitch.textContent = pitch.toFixed(1);
+    const elapsed = (now - headCalibrationStartTime) / 1000;
+    const pct = Math.min(elapsed / HEAD_CALIBRATION_SECONDS, 1);
+    headTimer.textContent = elapsed.toFixed(1);
+    headProgressFill.style.width = (pct * 100).toFixed(0) + '%';
+    statusEl.textContent = 'Calibrating head position...';
+
+    if (elapsed >= HEAD_CALIBRATION_SECONDS && !headCalibrationDone) {
+      headCalibrationDone = true;
+      baselineYaw = headCalibrationSamples.reduce((a, b) => a + b.yaw, 0) / headCalibrationSamples.length;
+      baselinePitch = headCalibrationSamples.reduce((a, b) => a + b.pitch, 0) / headCalibrationSamples.length;
+      yawBaseEl.textContent = baselineYaw.toFixed(1);
+      pitchBaseEl.textContent = baselinePitch.toFixed(1);
+      headNextBtn.disabled = false;
+      statusEl.textContent = `Done. Yaw baseline: ${baselineYaw.toFixed(1)}°, Pitch baseline: ${baselinePitch.toFixed(1)}°. Tap Start Monitoring.`;
+    }
+    return;
+  }
+
+  // --- Active tracking ---
+  statusEl.textContent = 'Tracking active';
+  leftEarEl.textContent = leftEAR.toFixed(3);
+  rightEarEl.textContent = rightEAR.toFixed(3);
+  yawEl.textContent = yaw.toFixed(1);
+  pitchEl.textContent = pitch.toFixed(1);
+
+  const closedThresholdEAR = baselineEAR * EAR_CLOSED_RATIO;
+  const eyesClosed = avgEAR < closedThresholdEAR;
+  if (eyesClosed) {
+    if (eyesClosedStart === null) eyesClosedStart = now;
+  } else {
+    eyesClosedStart = null;
+  }
+  const closedDuration = eyesClosedStart ? (now - eyesClosedStart) / 1000 : 0;
+  closedTimeEl.textContent = closedDuration.toFixed(1);
+
+  const yawDeviation = Math.abs(yaw - baselineYaw);
+  const pitchDeviation = Math.abs(pitch - baselinePitch);
+  const yawTurned = yawDeviation > YAW_DEVIATION_THRESHOLD_DEG;
+  const pitchTurned = pitchDeviation > PITCH_DEVIATION_THRESHOLD_DEG;
+
+  if (yawTurned) {
+    if (yawTurnedStart === null) yawTurnedStart = now;
+  } else {
+    yawTurnedStart = null;
+  }
+  if (pitchTurned) {
+    if (pitchTurnedStart === null) pitchTurnedStart = now;
+  } else {
+    pitchTurnedStart = null;
+  }
+
+  const yawDuration = yawTurnedStart ? (now - yawTurnedStart) / 1000 : 0;
+  const pitchDuration = pitchTurnedStart ? (now - pitchTurnedStart) / 1000 : 0;
+  yawTimeEl.textContent = yawDuration.toFixed(1);
+  pitchTimeEl.textContent = pitchDuration.toFixed(1);
+
+  const shouldAlarm =
+    closedDuration >= EYE_CLOSED_THRESHOLD ||
+    yawDuration >= YAW_TURNED_THRESHOLD ||
+    pitchDuration >= PITCH_TURNED_THRESHOLD;
+  setAlarm(shouldAlarm);
+}
+
+const faceMesh = new FaceMesh({
+  locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+});
+faceMesh.setOptions({
+  maxNumFaces: 1,
+  refineLandmarks: true,
+  minDetectionConfidence: 0.5,
+  minTrackingConfidence: 0.5
+});
+faceMesh.onResults(onResults);
+
+const camera = new Camera(videoEl, {
+  onFrame: async () => {
+    await faceMesh.send({ image: videoEl });
+  },
+  width: 480,
+  height: 360
+});
+camera.start().catch((err) => {
+  statusEl.textContent = 'Camera error: ' + err.message;
+});
+</script>
+
+</body>
+</html>
